@@ -10,6 +10,9 @@ from datetime import datetime
 from dateutil import parser
 from threading import Event
 
+# Seconds to wait for the API server before a request fails.
+REQUEST_TIMEOUT = 30
+
 _LOGGER = logging.getLogger(__name__)
 
 class Device(object):
@@ -197,8 +200,8 @@ class System(object):
 
     @property
     def is_token_valid(self):
-        """ If the alarm system is active or not. """
-        return self.__api.is_logged_in
+        """ If the session token is still accepted by the API server. """
+        return self.__api.is_logged_in()
 
     @property
     def session_token(self):
@@ -595,7 +598,7 @@ class API(object):
         # if the response is not OK (HTML 200)
         logging.debug('=== BEGIN RESPONSE ===')
         try:
-            response = self.__session.get(url, headers=headers)
+            response = self.__session.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
         except requests.exceptions.HTTPError as err:
             logging.error(err)
@@ -644,7 +647,8 @@ class API(object):
         # if the response is not OK (HTML 200)
         logging.debug('=== BEGIN RESPONSE ===')
         try:
-            response = self.__session.post(url, headers=headers, data=data_json)
+            response = self.__session.post(url, headers=headers, data=data_json,
+                                           timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
         except requests.exceptions.HTTPError as err:
             logging.error(err)
@@ -764,10 +768,10 @@ class API(object):
 
     def is_logged_in(self):
         """ Check if the session token is still valid. """
+        # Failed requests return None rather than raising HTTPError.
         try:
-            self.get_status()
-            return True
-        except requests.HTTPError:
+            return self.get_status() is not None
+        except requests.RequestException:
             return False
 
     def get_status(self):
