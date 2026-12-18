@@ -170,9 +170,12 @@ class System(object):
     __wakeup_sms = None
     __wakeup_sms_number = None
 
-    def __init__(self, hostname, app_id, user_code, user_email, user_password, panel_id, partition):
-        """ Initiate the connection to the Visonic API """
-        self.__api = API(hostname, app_id, user_code, user_email, user_password, panel_id, partition)
+    def __init__(self, hostname, app_id, user_code, user_email, user_password, panel_id, partition,
+                 verify_ssl=True):
+        """ Initiate the connection to the Visonic API. Set verify_ssl to
+        False to accept an invalid server certificate (insecure). """
+        self.__api = API(hostname, app_id, user_code, user_email, user_password, panel_id, partition,
+                         verify_ssl)
 
     # System properties
     @property
@@ -572,7 +575,8 @@ class API(object):
     __session = None
     __system_devices = []
 
-    def __init__(self, hostname, app_id, user_code, user_email, user_password, panel_id, partition):
+    def __init__(self, hostname, app_id, user_code, user_email, user_password, panel_id, partition,
+                 verify_ssl=True):
         """ Class constructor initializes all URL variables. """
 
         # Set connection specific details
@@ -588,6 +592,12 @@ class API(object):
 
         # Create a new session
         self.__session = requests.session()
+        # Passed with each request: a session-wide setting is overridden by
+        # the REQUESTS_CA_BUNDLE environment variable.
+        self.__verify_ssl = verify_ssl
+        if not verify_ssl:
+            _LOGGER.warning('SSL certificate checks are off for %s. '
+                            'Turn them back on once the certificate is fixed.', hostname)
 
     def __send_get_request(self, url, with_user_token, with_session_token):
         """ Send a GET request to the server. Includes the Session-Token
@@ -619,7 +629,8 @@ class API(object):
         # if the response is not OK (HTML 200)
         logging.debug('=== BEGIN RESPONSE ===')
         try:
-            response = self.__session.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+            response = self.__session.get(url, headers=headers, timeout=REQUEST_TIMEOUT,
+                                         verify=self.__verify_ssl)
             response.raise_for_status()
         except requests.exceptions.HTTPError as err:
             logging.error(err)
@@ -669,7 +680,7 @@ class API(object):
         logging.debug('=== BEGIN RESPONSE ===')
         try:
             response = self.__session.post(url, headers=headers, data=data_json,
-                                           timeout=REQUEST_TIMEOUT)
+                                           timeout=REQUEST_TIMEOUT, verify=self.__verify_ssl)
             response.raise_for_status()
         except requests.exceptions.HTTPError as err:
             logging.error(err)
