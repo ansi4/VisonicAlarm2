@@ -10,6 +10,9 @@ from datetime import datetime
 from dateutil import parser
 from threading import Event
 
+# Seconds to wait for the API server before a request fails.
+REQUEST_TIMEOUT = 30
+
 _LOGGER = logging.getLogger(__name__)
 
 class Device(object):
@@ -200,7 +203,7 @@ class System(object):
 
     @property
     def is_token_valid(self):
-        """ If the alarm system is active or not. """
+        """ If the session token is still accepted by the API server. """
         return self.__api.is_logged_in()
 
     @property
@@ -254,23 +257,22 @@ class System(object):
     def connect(self):
         """ Connect to the alarm system and get the static system info. """
 
-        # Check that the server support API version 4.0 or 8.0.
-        rest_versions = self.__api.get_version_info()['rest_versions']
-
-        if '8.0' in rest_versions:
-            _LOGGER.info('Visonics Rest API version 8.0 is supported.')
-            self.__api.setVersionUrls('8.0')
-        elif '9.0' in rest_versions:
-            _LOGGER.info('Visonics Rest API version 9.0 is supported.')
-            self.__api.setVersionUrls('9.0')
-        elif '10.0' in rest_versions:
-            _LOGGER.info('Visonics Rest API version 10.0 is supported.')
-        elif '12.0' in rest_versions:
-            _LOGGER.info('Visonics Rest API version 12.0 is supported.')
-            self.__api.setVersionUrls('12.0')
-        else:
-            raise Exception(f'Visonics Rest API versions 8.0, 9.0, 10.0 or 12.0 are not supported by server. Supported versions: {", ".join(rest_versions)}')
-
+        # Check that the server support API version 8.0 or higher.
+        rest_versions = self.__api.get_version_info()['rest_versions'][0]
+        
+        # Convert version string to float for comparison
+        try:
+            version_number = float(rest_versions)
+            if version_number < 8.0:
+                raise ValueError(f'API version {rest_versions} not supported. Minimum required version: 8.0')
+        except (ValueError, TypeError) as e:
+            if 'non supported' in str(e):
+                raise
+            raise ValueError(f'API version not valid: {rest_versions}')
+    
+        self.__api.setVersionUrls(rest_versions)
+        
+        logging.debug('Supported REST API versions: {0}'.format(rest_versions))
 
         # Try to login and get a user token.
         self.__api.login()
@@ -617,7 +619,7 @@ class API(object):
         # if the response is not OK (HTML 200)
         logging.debug('=== BEGIN RESPONSE ===')
         try:
-            response = self.__session.get(url, headers=headers)
+            response = self.__session.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
         except requests.exceptions.HTTPError as err:
             logging.error(err)
@@ -666,7 +668,8 @@ class API(object):
         # if the response is not OK (HTML 200)
         logging.debug('=== BEGIN RESPONSE ===')
         try:
-            response = self.__session.post(url, headers=headers, data=data_json)
+            response = self.__session.post(url, headers=headers, data=data_json,
+                                           timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
         except requests.exceptions.HTTPError as err:
             logging.error(err)
@@ -786,10 +789,10 @@ class API(object):
 
     def is_logged_in(self):
         """ Check if the session token is still valid. """
+        # Failed requests return None rather than raising HTTPError.
         try:
-            self.get_status()
-            return True
-        except requests.HTTPError:
+            return self.get_status() is not None
+        except requests.RequestException:
             return False
 
     def get_status(self):
